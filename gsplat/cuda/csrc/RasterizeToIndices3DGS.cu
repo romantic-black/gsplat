@@ -32,7 +32,8 @@ __global__ void rasterize_to_indices_3dgs_kernel(
     const int32_t *__restrict__ chunk_starts, // [..., image_height, image_width]
     int32_t *__restrict__ chunk_cnts,         // [..., image_height, image_width]
     int64_t *__restrict__ gaussian_ids,       // [n_elems]
-    int64_t *__restrict__ pixel_ids           // [n_elems]
+    int64_t *__restrict__ pixel_ids,          // [n_elems]
+    float *__restrict__ weights               // [n_elems] optional: T * alpha weights
 ) {
     // each thread draws one pixel, but also timeshares caching gaussians in a
     // shared tile
@@ -155,11 +156,15 @@ __global__ void rasterize_to_indices_3dgs_kernel(
                 // that contribute to each pixel
                 cnt += 1;
             } else {
-                // Second pass we write out the gaussian ids and pixel ids
+                // Second pass we write out the gaussian ids, pixel ids, and weights
                 int32_t g = id_batch[t]; // flatten index in [I * N]
+                const float vis = alpha * trans; // T * alpha weight
                 gaussian_ids[base + cnt] = g % N;
                 pixel_ids[base + cnt] =
                     pix_id + image_id * image_height * image_width;
+                if (weights != nullptr) {
+                    weights[base + cnt] = vis;
+                }
                 cnt += 1;
             }
 
@@ -194,7 +199,8 @@ void launch_rasterize_to_indices_3dgs_kernel(
     // outputs
     at::optional<at::Tensor> chunk_cnts,   // [..., image_height, image_width]
     at::optional<at::Tensor> gaussian_ids, // [n_elems]
-    at::optional<at::Tensor> pixel_ids     // [n_elems]
+    at::optional<at::Tensor> pixel_ids,    // [n_elems]
+    at::optional<at::Tensor> weights       // [n_elems] optional: T * alpha weights
 ) {
     uint32_t N = means2d.size(-2); // number of gaussians
     uint32_t I = means2d.numel() / (2 * N); // number of images
@@ -250,7 +256,8 @@ void launch_rasterize_to_indices_3dgs_kernel(
             gaussian_ids.has_value() ? gaussian_ids.value().data_ptr<int64_t>()
                                      : nullptr,
             pixel_ids.has_value() ? pixel_ids.value().data_ptr<int64_t>()
-                                  : nullptr
+                                  : nullptr,
+            weights.has_value() ? weights.value().data_ptr<float>() : nullptr
         );
 }
 

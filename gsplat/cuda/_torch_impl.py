@@ -689,7 +689,7 @@ def _rasterize_to_pixels(
             tile_size,
             isect_offsets,
             flatten_ids,
-        )  # [M], [M], [M]
+        )  # [M], [M], [M] - backward compatible: returns 3 values when return_weights=False
         if len(gs_ids) == 0:
             break
 

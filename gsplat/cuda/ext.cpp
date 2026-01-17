@@ -53,7 +53,56 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def(
         "rasterize_to_pixels_3dgs_bwd", &gsplat::rasterize_to_pixels_3dgs_bwd
     );
-    m.def("rasterize_to_indices_3dgs", &gsplat::rasterize_to_indices_3dgs);
+    m.def(
+        "rasterize_to_indices_3dgs",
+        [](uint32_t range_start,
+           uint32_t range_end,
+           const at::Tensor &transmittances,
+           const at::Tensor &means2d,
+           const at::Tensor &conics,
+           const at::Tensor &opacities,
+           uint32_t image_width,
+           uint32_t image_height,
+           uint32_t tile_size,
+           const at::Tensor &tile_offsets,
+           const at::Tensor &flatten_ids,
+           bool return_weights) {
+            auto result = gsplat::rasterize_to_indices_3dgs(
+                range_start,
+                range_end,
+                transmittances,
+                means2d,
+                conics,
+                opacities,
+                image_width,
+                image_height,
+                tile_size,
+                tile_offsets,
+                flatten_ids,
+                return_weights
+            );
+            if (return_weights) {
+                return py::make_tuple(
+                    std::get<0>(result),
+                    std::get<1>(result),
+                    std::get<2>(result)
+                );
+            }
+            return py::make_tuple(std::get<0>(result), std::get<1>(result));
+        },
+        py::arg("range_start"),
+        py::arg("range_end"),
+        py::arg("transmittances"),
+        py::arg("means2d"),
+        py::arg("conics"),
+        py::arg("opacities"),
+        py::arg("image_width"),
+        py::arg("image_height"),
+        py::arg("tile_size"),
+        py::arg("tile_offsets"),
+        py::arg("flatten_ids"),
+        py::arg("return_weights") = false
+    );
 
     m.def("projection_2dgs_fused_fwd", &gsplat::projection_2dgs_fused_fwd);
     m.def("projection_2dgs_fused_bwd", &gsplat::projection_2dgs_fused_bwd);

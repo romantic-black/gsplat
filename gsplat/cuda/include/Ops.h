@@ -263,7 +263,7 @@ rasterize_to_pixels_3dgs_bwd(
 );
 
 // Rasterize 3D Gaussian, but only return the indices of gaussians and pixels.
-std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
+std::tuple<at::Tensor, at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     const uint32_t range_start,
     const uint32_t range_end,        // iteration steps
     const at::Tensor transmittances, // [..., image_height, image_width]
@@ -277,7 +277,8 @@ std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     const uint32_t tile_size,
     // intersections
     const at::Tensor tile_offsets, // [..., tile_height, tile_width]
-    const at::Tensor flatten_ids   // [n_isects]
+    const at::Tensor flatten_ids,  // [n_isects]
+    const bool return_weights      // whether to return weights (T * alpha)
 );
 
 // Relocate some Gaussians in the Densification Process.

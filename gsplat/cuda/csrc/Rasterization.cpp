@@ -227,7 +227,7 @@ rasterize_to_pixels_3dgs_bwd(
     );
 }
 
-std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
+std::tuple<at::Tensor, at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     const uint32_t range_start,
     const uint32_t range_end,        // iteration steps
     const at::Tensor transmittances, // [..., image_height, image_width]
@@ -241,7 +241,8 @@ std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     const uint32_t tile_size,
     // intersections
     const at::Tensor tile_offsets, // [..., tile_height, tile_width]
-    const at::Tensor flatten_ids   // [n_isects]
+    const at::Tensor flatten_ids,  // [n_isects]
+    const bool return_weights      // whether to return weights
 ) {
     DEVICE_GUARD(means2d);
     CHECK_INPUT(means2d);
@@ -278,7 +279,8 @@ std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
             c10::nullopt, // chunk_starts
             at::optional<at::Tensor>(chunk_cnts),
             c10::nullopt, // gaussian_ids
-            c10::nullopt  // pixel_ids
+            c10::nullopt, // pixel_ids
+            c10::nullopt  // weights
         );
         at::Tensor cumsum = at::cumsum(chunk_cnts, 0, chunk_cnts.scalar_type());
         n_elems = cumsum[-1].item<int64_t>();
@@ -290,6 +292,7 @@ std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     // Second pass: allocate memory and write out the gaussian and pixel ids.
     at::Tensor gaussian_ids = at::empty({n_elems}, opt.dtype(at::kLong));
     at::Tensor pixel_ids = at::empty({n_elems}, opt.dtype(at::kLong));
+    at::Tensor weights = return_weights ? at::empty({n_elems}, opt.dtype(at::kFloat)) : at::Tensor();
     if (n_elems) {
         launch_rasterize_to_indices_3dgs_kernel(
             range_start,
@@ -306,10 +309,11 @@ std::tuple<at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
             at::optional<at::Tensor>(chunk_starts),
             c10::nullopt, // chunk_cnts
             at::optional<at::Tensor>(gaussian_ids),
-            at::optional<at::Tensor>(pixel_ids)
+            at::optional<at::Tensor>(pixel_ids),
+            return_weights ? at::optional<at::Tensor>(weights) : c10::nullopt
         );
     }
-    return std::make_tuple(gaussian_ids, pixel_ids);
+    return std::make_tuple(gaussian_ids, pixel_ids, weights);
 }
 
 ////////////////////////////////////////////////////

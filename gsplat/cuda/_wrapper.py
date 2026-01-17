@@ -863,7 +863,8 @@ def rasterize_to_indices_in_range(
     tile_size: int,
     isect_offsets: Tensor,  # [..., tile_height, tile_width]
     flatten_ids: Tensor,  # [n_isects]
-) -> Tuple[Tensor, Tensor, Tensor]:
+    return_weights: bool = False,  # whether to return weights (T * alpha)
+):
     """Rasterizes a batch of Gaussians to images but only returns the indices.
 
     .. note::
@@ -885,13 +886,19 @@ def rasterize_to_indices_in_range(
         tile_size: Tile size.
         isect_offsets: Intersection offsets outputs from `isect_offset_encode()`. [..., tile_height, tile_width]
         flatten_ids: The global flatten indices in [I * N] from  `isect_tiles()`. [n_isects]
+        return_weights: If True, also return the weights (T * alpha) for each gaussian-pixel pair. Default: False.
 
     Returns:
-        A tuple:
-
+        If return_weights=False (default), returns a tuple of 3 tensors:
         - **Gaussian ids**. Gaussian ids for the pixel intersection. A flattened list of shape [M].
         - **Pixel ids**. pixel indices (row-major). A flattened list of shape [M].
         - **Image ids**. image indices. A flattened list of shape [M].
+
+        If return_weights=True, returns a tuple of 4 tensors:
+        - **Gaussian ids**. Gaussian ids for the pixel intersection. A flattened list of shape [M].
+        - **Pixel ids**. pixel indices (row-major). A flattened list of shape [M].
+        - **Image ids**. image indices. A flattened list of shape [M].
+        - **Weights**. The weights (T * alpha) for each gaussian-pixel pair. A flattened list of shape [M].
     """
 
     image_dims = means2d.shape[:-2]
@@ -915,7 +922,7 @@ def rasterize_to_indices_in_range(
         tile_width * tile_size >= image_width
     ), f"Assert Failed: {tile_width} * {tile_size} >= {image_width}"
 
-    out_gauss_ids, out_indices = _make_lazy_cuda_func("rasterize_to_indices_3dgs")(
+    result = _make_lazy_cuda_func("rasterize_to_indices_3dgs")(
         range_start,
         range_end,
         transmittances.contiguous(),
@@ -927,10 +934,25 @@ def rasterize_to_indices_in_range(
         tile_size,
         isect_offsets.contiguous(),
         flatten_ids.contiguous(),
+        return_weights,
     )
+    if return_weights:
+        out_gauss_ids, out_indices, out_weights = result
+    else:
+        if len(result) == 3:
+            out_gauss_ids, out_indices, _ = result
+        else:
+            out_gauss_ids, out_indices = result
+        out_weights = None
     out_pixel_ids = out_indices % (image_width * image_height)
     out_image_ids = out_indices // (image_width * image_height)
-    return out_gauss_ids, out_pixel_ids, out_image_ids
+
+    if return_weights:
+        # Return 4 values when weights are requested
+        return out_gauss_ids, out_pixel_ids, out_image_ids, out_weights
+    else:
+        # Backward compatible: return only 3 values when weights are not requested
+        return out_gauss_ids, out_pixel_ids, out_image_ids
 
 
 class _QuatScaleToCovarPreci(torch.autograd.Function):

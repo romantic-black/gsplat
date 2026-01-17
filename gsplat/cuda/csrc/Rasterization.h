@@ -92,7 +92,8 @@ void launch_rasterize_to_indices_3dgs_kernel(
     // outputs
     at::optional<at::Tensor> chunk_cnts,   // [..., image_height, image_width]
     at::optional<at::Tensor> gaussian_ids, // [n_elems]
-    at::optional<at::Tensor> pixel_ids     // [n_elems]
+    at::optional<at::Tensor> pixel_ids,    // [n_elems]
+    at::optional<at::Tensor> weights       // [n_elems] optional: T * alpha weights
 );
 
 /////////////////////////////////////////////////
