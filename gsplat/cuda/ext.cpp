@@ -103,6 +103,47 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("flatten_ids"),
         py::arg("return_weights") = false
     );
+    m.def(
+        "rasterize_and_backproject_3dgs",
+        &gsplat::rasterize_and_backproject_3dgs,
+        py::arg("range_start"),
+        py::arg("range_end"),
+        py::arg("transmittances"),
+        py::arg("means2d"),
+        py::arg("conics"),
+        py::arg("opacities"),
+        py::arg("image_width"),
+        py::arg("image_height"),
+        py::arg("tile_size"),
+        py::arg("tile_offsets"),
+        py::arg("flatten_ids"),
+        py::arg("packed_to_global_gaussian_ids"),
+        py::arg("feat2d"),
+        py::arg("num_gaussians"),
+        py::arg("weight_threshold") = 0.0f,
+        py::arg("return_support") = true
+    );
+    m.def(
+        "backproject_feature_grad_3dgs",
+        &gsplat::backproject_feature_grad_3dgs,
+        py::arg("range_start"),
+        py::arg("range_end"),
+        py::arg("transmittances"),
+        py::arg("means2d"),
+        py::arg("conics"),
+        py::arg("opacities"),
+        py::arg("image_width"),
+        py::arg("image_height"),
+        py::arg("tile_size"),
+        py::arg("tile_offsets"),
+        py::arg("flatten_ids"),
+        py::arg("packed_to_global_gaussian_ids"),
+        py::arg("grad_feat_sum"),
+        py::arg("feat_h"),
+        py::arg("feat_w"),
+        py::arg("channels"),
+        py::arg("weight_threshold") = 0.0f
+    );
 
     m.def("projection_2dgs_fused_fwd", &gsplat::projection_2dgs_fused_fwd);
     m.def("projection_2dgs_fused_bwd", &gsplat::projection_2dgs_fused_bwd);

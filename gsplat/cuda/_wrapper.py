@@ -955,6 +955,144 @@ def rasterize_to_indices_in_range(
         return out_gauss_ids, out_pixel_ids, out_image_ids
 
 
+@torch.no_grad()
+def rasterize_and_backproject_in_range(
+    range_start: int,
+    range_end: int,
+    transmittances: Tensor,  # [image_height, image_width]
+    means2d: Tensor,  # [N, 2]
+    conics: Tensor,  # [N, 3]
+    opacities: Tensor,  # [N]
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    isect_offsets: Tensor,  # [tile_height, tile_width]
+    flatten_ids: Tensor,  # [n_isects]
+    packed_to_global_gaussian_ids: Tensor,  # [N]
+    feat2d: Tensor,  # [Hf, Wf, C] or [C, Hf, Wf]
+    num_gaussians: int,
+    weight_threshold: float = 0.0,
+    return_support: bool = True,
+):
+    """Fused single-view rasterize + backproject.
+
+    Returns:
+        feat_sum [N, C], weight_sum_feature [N], weight_sum_support [N],
+        pair_count_total [1], pair_count_after_threshold [1]
+    """
+    if means2d.dtype != torch.float32:
+        raise ValueError(f"means2d must be float32, got {means2d.dtype}")
+    if conics.dtype != torch.float32:
+        raise ValueError(f"conics must be float32, got {conics.dtype}")
+    if opacities.dtype != torch.float32:
+        raise ValueError(f"opacities must be float32, got {opacities.dtype}")
+    if transmittances.dtype != torch.float32:
+        raise ValueError(f"transmittances must be float32, got {transmittances.dtype}")
+    if feat2d.dtype != torch.float32:
+        raise ValueError(f"feat2d must be float32, got {feat2d.dtype}")
+    if isect_offsets.dtype != torch.int32:
+        raise ValueError(f"isect_offsets must be int32, got {isect_offsets.dtype}")
+    if flatten_ids.dtype != torch.int32:
+        raise ValueError(f"flatten_ids must be int32, got {flatten_ids.dtype}")
+    if packed_to_global_gaussian_ids.dtype != torch.int64:
+        raise ValueError(
+            "packed_to_global_gaussian_ids must be int64, "
+            f"got {packed_to_global_gaussian_ids.dtype}"
+        )
+    if means2d.device != conics.device or means2d.device != opacities.device:
+        raise ValueError("means2d/conics/opacities must be on the same device")
+    if means2d.device != transmittances.device:
+        raise ValueError("transmittances must be on the same device as means2d")
+    if means2d.device != isect_offsets.device or means2d.device != flatten_ids.device:
+        raise ValueError("isect_offsets/flatten_ids must be on the same device as means2d")
+    if means2d.device != packed_to_global_gaussian_ids.device:
+        raise ValueError("packed_to_global_gaussian_ids must be on the same device as means2d")
+    if means2d.device != feat2d.device:
+        raise ValueError("feat2d must be on the same device as means2d")
+    if weight_threshold < 0.0:
+        raise ValueError("weight_threshold must be >= 0")
+    if transmittances.shape != (image_height, image_width):
+        raise ValueError(
+            "transmittances shape mismatch: "
+            f"expected ({image_height}, {image_width}), got {tuple(transmittances.shape)}"
+        )
+    if feat2d.dim() != 3:
+        raise ValueError(f"feat2d must be rank-3, got {feat2d.shape}")
+    # normalize to HWC for cuda kernel
+    if feat2d.shape[0] == image_height and feat2d.shape[1] == image_width:
+        feat2d_hwc = feat2d.contiguous()
+    else:
+        feat2d_hwc = feat2d.permute(1, 2, 0).contiguous()
+
+    return _make_lazy_cuda_func("rasterize_and_backproject_3dgs")(
+        range_start,
+        range_end,
+        transmittances.contiguous(),
+        means2d.contiguous(),
+        conics.contiguous(),
+        opacities.contiguous(),
+        image_width,
+        image_height,
+        tile_size,
+        isect_offsets.contiguous(),
+        flatten_ids.contiguous(),
+        packed_to_global_gaussian_ids.contiguous(),
+        feat2d_hwc,
+        int(num_gaussians),
+        float(weight_threshold),
+        bool(return_support),
+    )
+
+
+@torch.no_grad()
+def backproject_feature_grad_in_range(
+    range_start: int,
+    range_end: int,
+    transmittances: Tensor,
+    means2d: Tensor,
+    conics: Tensor,
+    opacities: Tensor,
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    isect_offsets: Tensor,
+    flatten_ids: Tensor,
+    packed_to_global_gaussian_ids: Tensor,
+    grad_feat_sum: Tensor,
+    feat_h: int,
+    feat_w: int,
+    channels: int,
+    weight_threshold: float = 0.0,
+):
+    if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
+        raise ValueError("means2d/conics/opacities must be float32")
+    if transmittances.dtype != torch.float32 or grad_feat_sum.dtype != torch.float32:
+        raise ValueError("transmittances/grad_feat_sum must be float32")
+    if isect_offsets.dtype != torch.int32 or flatten_ids.dtype != torch.int32:
+        raise ValueError("isect_offsets/flatten_ids must be int32")
+    if packed_to_global_gaussian_ids.dtype != torch.int64:
+        raise ValueError("packed_to_global_gaussian_ids must be int64")
+    return _make_lazy_cuda_func("backproject_feature_grad_3dgs")(
+        range_start,
+        range_end,
+        transmittances.contiguous(),
+        means2d.contiguous(),
+        conics.contiguous(),
+        opacities.contiguous(),
+        image_width,
+        image_height,
+        tile_size,
+        isect_offsets.contiguous(),
+        flatten_ids.contiguous(),
+        packed_to_global_gaussian_ids.contiguous(),
+        grad_feat_sum.contiguous(),
+        int(feat_h),
+        int(feat_w),
+        int(channels),
+        float(weight_threshold),
+    )
+
+
 class _QuatScaleToCovarPreci(torch.autograd.Function):
     """Converts quaternions and scales to covariance and precision matrices."""
 

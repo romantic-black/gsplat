@@ -316,6 +316,197 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     return std::make_tuple(gaussian_ids, pixel_ids, weights);
 }
 
+std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor>
+rasterize_and_backproject_3dgs(
+    const uint32_t range_start,
+    const uint32_t range_end,        // iteration steps
+    const at::Tensor transmittances, // [image_height, image_width]
+    // Gaussian parameters
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    // image size
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    // intersections
+    const at::Tensor tile_offsets, // [tile_height, tile_width]
+    const at::Tensor flatten_ids,  // [n_isects]
+    // remap and feature map
+    const at::Tensor packed_to_global_gaussian_ids, // [N]
+    const at::Tensor feat2d,                        // [Hf, Wf, C]
+    const uint32_t num_gaussians,
+    const float weight_threshold,
+    const bool return_support
+) {
+    DEVICE_GUARD(means2d);
+    CHECK_INPUT(transmittances);
+    CHECK_INPUT(means2d);
+    CHECK_INPUT(conics);
+    CHECK_INPUT(opacities);
+    CHECK_INPUT(tile_offsets);
+    CHECK_INPUT(flatten_ids);
+    CHECK_INPUT(packed_to_global_gaussian_ids);
+    CHECK_INPUT(feat2d);
+
+    TORCH_CHECK(means2d.dim() == 2 && means2d.size(1) == 2, "means2d must have shape [N, 2]");
+    TORCH_CHECK(conics.dim() == 2 && conics.size(1) == 3, "conics must have shape [N, 3]");
+    TORCH_CHECK(opacities.dim() == 1, "opacities must have shape [N]");
+    TORCH_CHECK(
+        packed_to_global_gaussian_ids.dim() == 1,
+        "packed_to_global_gaussian_ids must have shape [N]"
+    );
+    TORCH_CHECK(transmittances.dim() == 2, "transmittances must have shape [image_height, image_width]");
+    TORCH_CHECK(feat2d.dim() == 3, "feat2d must have shape [Hf, Wf, C]");
+    TORCH_CHECK(tile_offsets.dim() == 2, "tile_offsets must have shape [tile_height, tile_width]");
+    TORCH_CHECK(flatten_ids.dim() == 1, "flatten_ids must have shape [n_isects]");
+    TORCH_CHECK(means2d.scalar_type() == at::kFloat, "means2d must be float32");
+    TORCH_CHECK(conics.scalar_type() == at::kFloat, "conics must be float32");
+    TORCH_CHECK(opacities.scalar_type() == at::kFloat, "opacities must be float32");
+    TORCH_CHECK(transmittances.scalar_type() == at::kFloat, "transmittances must be float32");
+    TORCH_CHECK(feat2d.scalar_type() == at::kFloat, "feat2d must be float32");
+
+    const uint32_t N = means2d.size(0);
+    TORCH_CHECK(conics.size(0) == N, "conics.shape[0] must equal means2d.shape[0]");
+    TORCH_CHECK(opacities.size(0) == N, "opacities.shape[0] must equal means2d.shape[0]");
+    TORCH_CHECK(
+        static_cast<uint32_t>(packed_to_global_gaussian_ids.size(0)) == N,
+        "packed_to_global_gaussian_ids.shape[0] must equal means2d.shape[0]"
+    );
+    TORCH_CHECK(
+        transmittances.size(0) == static_cast<int64_t>(image_height) &&
+            transmittances.size(1) == static_cast<int64_t>(image_width),
+        "transmittances shape mismatch with image_height/image_width"
+    );
+    TORCH_CHECK(weight_threshold >= 0.0f, "weight_threshold must be >= 0");
+
+    auto opt_float = means2d.options().dtype(at::kFloat);
+    auto opt_long_cpu = at::TensorOptions().device(means2d.device()).dtype(at::kLong);
+    const int64_t channels = feat2d.size(2);
+    at::Tensor feat_sum = at::zeros({static_cast<int64_t>(num_gaussians), channels}, opt_float);
+    at::Tensor weight_sum_feature = at::zeros({static_cast<int64_t>(num_gaussians)}, opt_float);
+    at::Tensor weight_sum_support = at::zeros({static_cast<int64_t>(num_gaussians)}, opt_float);
+    at::Tensor pair_count_total = at::zeros({1}, opt_long_cpu);
+    at::Tensor pair_count_threshold = at::zeros({1}, opt_long_cpu);
+
+    if (flatten_ids.size(0) == 0 || N == 0 || num_gaussians == 0) {
+        return std::make_tuple(
+            feat_sum,
+            weight_sum_feature,
+            weight_sum_support,
+            pair_count_total,
+            pair_count_threshold
+        );
+    }
+
+    TORCH_CHECK(tile_offsets.scalar_type() == at::kInt, "tile_offsets must be int32");
+    TORCH_CHECK(flatten_ids.scalar_type() == at::kInt, "flatten_ids must be int32");
+    TORCH_CHECK(
+        packed_to_global_gaussian_ids.scalar_type() == at::kLong,
+        "packed_to_global_gaussian_ids must be int64"
+    );
+
+    launch_rasterize_and_backproject_3dgs_kernel(
+        range_start,
+        range_end,
+        transmittances,
+        means2d,
+        conics,
+        opacities,
+        image_width,
+        image_height,
+        tile_size,
+        tile_offsets,
+        flatten_ids,
+        packed_to_global_gaussian_ids,
+        feat2d,
+        weight_threshold,
+        return_support,
+        feat_sum,
+        weight_sum_feature,
+        weight_sum_support,
+        pair_count_total,
+        pair_count_threshold
+    );
+
+    return std::make_tuple(
+        feat_sum,
+        weight_sum_feature,
+        weight_sum_support,
+        pair_count_total,
+        pair_count_threshold
+    );
+}
+
+at::Tensor backproject_feature_grad_3dgs(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    const at::Tensor transmittances,
+    const at::Tensor means2d,
+    const at::Tensor conics,
+    const at::Tensor opacities,
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    const at::Tensor tile_offsets,
+    const at::Tensor flatten_ids,
+    const at::Tensor packed_to_global_gaussian_ids,
+    const at::Tensor grad_feat_sum,
+    const uint32_t feat_h,
+    const uint32_t feat_w,
+    const uint32_t channels,
+    const float weight_threshold
+) {
+    DEVICE_GUARD(means2d);
+    CHECK_INPUT(transmittances);
+    CHECK_INPUT(means2d);
+    CHECK_INPUT(conics);
+    CHECK_INPUT(opacities);
+    CHECK_INPUT(tile_offsets);
+    CHECK_INPUT(flatten_ids);
+    CHECK_INPUT(packed_to_global_gaussian_ids);
+    CHECK_INPUT(grad_feat_sum);
+    TORCH_CHECK(transmittances.scalar_type() == at::kFloat, "transmittances must be float32");
+    TORCH_CHECK(means2d.scalar_type() == at::kFloat, "means2d must be float32");
+    TORCH_CHECK(conics.scalar_type() == at::kFloat, "conics must be float32");
+    TORCH_CHECK(opacities.scalar_type() == at::kFloat, "opacities must be float32");
+    TORCH_CHECK(tile_offsets.scalar_type() == at::kInt, "tile_offsets must be int32");
+    TORCH_CHECK(flatten_ids.scalar_type() == at::kInt, "flatten_ids must be int32");
+    TORCH_CHECK(packed_to_global_gaussian_ids.scalar_type() == at::kLong, "packed_to_global must be int64");
+    TORCH_CHECK(grad_feat_sum.scalar_type() == at::kFloat, "grad_feat_sum must be float32");
+    TORCH_CHECK(weight_threshold >= 0.0f, "weight_threshold must be >= 0");
+
+    auto opt_float = means2d.options().dtype(at::kFloat);
+    at::Tensor grad_feat2d = at::zeros(
+        {static_cast<int64_t>(feat_h), static_cast<int64_t>(feat_w), static_cast<int64_t>(channels)},
+        opt_float
+    );
+    if (flatten_ids.size(0) == 0 || means2d.size(0) == 0 || channels == 0) {
+        return grad_feat2d;
+    }
+    launch_backproject_feature_grad_3dgs_kernel(
+        range_start,
+        range_end,
+        transmittances,
+        means2d,
+        conics,
+        opacities,
+        image_width,
+        image_height,
+        tile_size,
+        tile_offsets,
+        flatten_ids,
+        packed_to_global_gaussian_ids,
+        grad_feat_sum,
+        feat_h,
+        feat_w,
+        channels,
+        weight_threshold,
+        grad_feat2d
+    );
+    return grad_feat2d;
+}
+
 ////////////////////////////////////////////////////
 // 2DGS
 ////////////////////////////////////////////////////
