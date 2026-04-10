@@ -327,6 +327,70 @@ at::Tensor backproject_feature_grad_3dgs(
     const float weight_threshold
 );
 
+// Rasterize 3D Gaussian and fused backproject multi-camera 2D feature maps.
+std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor>
+rasterize_and_backproject_3dgs_multi_camera(
+    const uint32_t range_start,
+    const uint32_t range_end, // iteration steps
+    // Gaussian parameters
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    // image size
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    // intersections
+    const at::Tensor tile_offsets, // [V, tile_height, tile_width]
+    const at::Tensor flatten_ids,  // [n_isects]
+    // remap and feature map
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor feat2d,                      // [V, Hf, Wf, C]
+    const uint32_t num_gaussians,
+    const float weight_threshold,
+    const bool return_support
+);
+
+// Backward helper for multi-camera fused backprojection: grad wrt feat2d only.
+at::Tensor backproject_feature_grad_3dgs_multi_camera(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    const at::Tensor tile_offsets,               // [V, tile_height, tile_width]
+    const at::Tensor flatten_ids,                // [n_isects]
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor grad_feat_sum,              // [num_gaussians, C]
+    const uint32_t feat_h,
+    const uint32_t feat_w,
+    const uint32_t channels,
+    const float weight_threshold
+);
+
+// Camera-sharded backward helper for fused multi-camera backprojection.
+at::Tensor backproject_feature_grad_3dgs_multi_camera_sharded(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    const at::Tensor tile_offsets,               // [V, tile_height, tile_width]
+    const at::Tensor flatten_ids,                // [n_isects]
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor grad_feat_sum,              // [num_gaussians, C]
+    const uint32_t feat_h,
+    const uint32_t feat_w,
+    const uint32_t channels,
+    const float weight_threshold
+);
+
 // Relocate some Gaussians in the Densification Process.
 // Equation (9) in "3D Gaussian Splatting as Markov Chain Monte Carlo"
 std::tuple<at::Tensor, at::Tensor> relocation(
