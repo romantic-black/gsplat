@@ -214,6 +214,57 @@ void launch_backproject_feature_grad_3dgs_camera_shard_kernel(
     at::Tensor grad_feat2d_cam // [Hf, Wf, C]
 );
 
+void launch_rasterize_and_backproject_3dgs_multi_camera_gated_kernel(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    // Gaussian parameters
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    // image size
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    // intersections
+    const at::Tensor tile_offsets, // [V, tile_height, tile_width]
+    const at::Tensor flatten_ids,  // [n_isects]
+    // remap and feature map
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor feat2d,                     // [V, Hf, Wf, C]
+    const at::Tensor gate_image,                 // [V, H, W]
+    const float weight_threshold,
+    const bool return_support,
+    // outputs
+    at::Tensor feat_sum,            // [num_gaussians, C]
+    at::Tensor weight_sum_feature,  // [num_gaussians]
+    at::Tensor weight_sum_support,  // [num_gaussians]
+    at::Tensor pair_count_total,    // [1] int64
+    at::Tensor pair_count_threshold // [1] int64
+);
+
+void launch_backproject_feature_grad_3dgs_camera_shard_gated_kernel(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    const at::Tensor tile_offsets_cam, // [tile_height, tile_width]
+    const at::Tensor flatten_ids,      // [n_isects]
+    const int32_t flatten_base,        // global flatten start for this camera
+    const int32_t flatten_end,         // global flatten end for this camera
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor gate_image_cam,             // [H, W]
+    const at::Tensor grad_feat_sum,              // [num_gaussians, C]
+    const uint32_t feat_h,
+    const uint32_t feat_w,
+    const uint32_t channels,
+    const float weight_threshold,
+    at::Tensor grad_feat2d_cam // [Hf, Wf, C]
+);
+
 /////////////////////////////////////////////////
 // rasterize_to_pixels_2dgs
 /////////////////////////////////////////////////

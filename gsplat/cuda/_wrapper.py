@@ -1279,6 +1279,156 @@ def backproject_feature_grad_multi_camera_sharded_in_range(
     )
 
 
+@torch.no_grad()
+def rasterize_and_backproject_multi_camera_gated_in_range(
+    range_start: int,
+    range_end: int,
+    means2d: Tensor,
+    conics: Tensor,
+    opacities: Tensor,
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    isect_offsets: Tensor,
+    flatten_ids: Tensor,
+    packed_global_gaussian_ids: Tensor,
+    feat2d: Tensor,
+    gate_image: Tensor,
+    num_gaussians: int,
+    weight_threshold: float = 0.0,
+    return_support: bool = True,
+):
+    if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
+        raise ValueError("means2d/conics/opacities must be float32")
+    if feat2d.dtype != torch.float32:
+        raise ValueError(f"feat2d must be float32, got {feat2d.dtype}")
+    if gate_image.dtype != torch.float32:
+        raise ValueError(f"gate_image must be float32, got {gate_image.dtype}")
+    if isect_offsets.dtype != torch.int32 or flatten_ids.dtype != torch.int32:
+        raise ValueError("isect_offsets/flatten_ids must be int32")
+    if packed_global_gaussian_ids.dtype != torch.int64:
+        raise ValueError("packed_global_gaussian_ids must be int64")
+    if means2d.device != conics.device or means2d.device != opacities.device:
+        raise ValueError("means2d/conics/opacities must be on the same device")
+    if means2d.device != isect_offsets.device or means2d.device != flatten_ids.device:
+        raise ValueError("isect_offsets/flatten_ids must be on the same device as means2d")
+    if means2d.device != packed_global_gaussian_ids.device or means2d.device != feat2d.device:
+        raise ValueError("packed_global_gaussian_ids/feat2d must be on the same device as means2d")
+    if means2d.device != gate_image.device:
+        raise ValueError("gate_image must be on the same device as means2d")
+    if isect_offsets.dim() != 3:
+        raise ValueError(f"isect_offsets must be rank-3 [V, tile_h, tile_w], got {isect_offsets.shape}")
+    if feat2d.dim() != 4:
+        raise ValueError(f"feat2d must be rank-4 [V, Hf, Wf, C], got {feat2d.shape}")
+    if gate_image.dim() != 3:
+        raise ValueError(f"gate_image must be rank-3 [V, H, W], got {gate_image.shape}")
+    if feat2d.shape[0] != isect_offsets.shape[0]:
+        raise ValueError(
+            f"feat2d.shape[0] ({feat2d.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
+        )
+    if gate_image.shape[0] != isect_offsets.shape[0]:
+        raise ValueError(
+            f"gate_image.shape[0] ({gate_image.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
+        )
+    if int(gate_image.shape[1]) != int(image_height) or int(gate_image.shape[2]) != int(image_width):
+        raise ValueError(
+            f"gate_image shape must be [V, {image_height}, {image_width}], got {tuple(gate_image.shape)}"
+        )
+    if weight_threshold < 0.0:
+        raise ValueError("weight_threshold must be >= 0")
+    return _make_lazy_cuda_func("rasterize_and_backproject_3dgs_multi_camera_gated")(
+        range_start,
+        range_end,
+        means2d.contiguous(),
+        conics.contiguous(),
+        opacities.contiguous(),
+        image_width,
+        image_height,
+        tile_size,
+        isect_offsets.contiguous(),
+        flatten_ids.contiguous(),
+        packed_global_gaussian_ids.contiguous(),
+        feat2d.contiguous(),
+        gate_image.contiguous(),
+        int(num_gaussians),
+        float(weight_threshold),
+        bool(return_support),
+    )
+
+
+@torch.no_grad()
+def backproject_feature_grad_multi_camera_gated_sharded_in_range(
+    range_start: int,
+    range_end: int,
+    means2d: Tensor,
+    conics: Tensor,
+    opacities: Tensor,
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    isect_offsets: Tensor,
+    flatten_ids: Tensor,
+    packed_global_gaussian_ids: Tensor,
+    gate_image: Tensor,
+    grad_feat_sum: Tensor,
+    feat_h: int,
+    feat_w: int,
+    channels: int,
+    weight_threshold: float = 0.0,
+):
+    if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
+        raise ValueError("means2d/conics/opacities must be float32")
+    if gate_image.dtype != torch.float32:
+        raise ValueError(f"gate_image must be float32, got {gate_image.dtype}")
+    if grad_feat_sum.dtype != torch.float32:
+        raise ValueError("grad_feat_sum must be float32")
+    if isect_offsets.dtype != torch.int32 or flatten_ids.dtype != torch.int32:
+        raise ValueError("isect_offsets/flatten_ids must be int32")
+    if packed_global_gaussian_ids.dtype != torch.int64:
+        raise ValueError("packed_global_gaussian_ids must be int64")
+    if isect_offsets.dim() != 3:
+        raise ValueError(f"isect_offsets must be rank-3 [V, tile_h, tile_w], got {isect_offsets.shape}")
+    if gate_image.dim() != 3:
+        raise ValueError(f"gate_image must be rank-3 [V, H, W], got {gate_image.shape}")
+    if int(gate_image.shape[0]) != int(isect_offsets.shape[0]):
+        raise ValueError(
+            f"gate_image.shape[0] ({gate_image.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
+        )
+    if int(gate_image.shape[1]) != int(image_height) or int(gate_image.shape[2]) != int(image_width):
+        raise ValueError(
+            f"gate_image shape must be [V, {image_height}, {image_width}], got {tuple(gate_image.shape)}"
+        )
+    if grad_feat_sum.dim() != 2:
+        raise ValueError(f"grad_feat_sum must be rank-2 [num_gaussians, C], got {grad_feat_sum.shape}")
+    if int(grad_feat_sum.shape[1]) != int(channels):
+        raise ValueError(
+            f"grad_feat_sum.shape[1] ({grad_feat_sum.shape[1]}) must equal channels ({channels})"
+        )
+    if means2d.device != gate_image.device:
+        raise ValueError("gate_image must be on the same device as means2d")
+    if weight_threshold < 0.0:
+        raise ValueError("weight_threshold must be >= 0")
+    return _make_lazy_cuda_func("backproject_feature_grad_3dgs_multi_camera_gated_sharded")(
+        range_start,
+        range_end,
+        means2d.contiguous(),
+        conics.contiguous(),
+        opacities.contiguous(),
+        image_width,
+        image_height,
+        tile_size,
+        isect_offsets.contiguous(),
+        flatten_ids.contiguous(),
+        packed_global_gaussian_ids.contiguous(),
+        gate_image.contiguous(),
+        grad_feat_sum.contiguous(),
+        int(feat_h),
+        int(feat_w),
+        int(channels),
+        float(weight_threshold),
+    )
+
+
 class _QuatScaleToCovarPreci(torch.autograd.Function):
     """Converts quaternions and scales to covariance and precision matrices."""
 
