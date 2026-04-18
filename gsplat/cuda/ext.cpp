@@ -66,7 +66,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
            uint32_t tile_size,
            const at::Tensor &tile_offsets,
            const at::Tensor &flatten_ids,
-           bool return_weights) {
+           bool return_weights,
+           const at::optional<at::Tensor> &pair_valid_mask) {
             auto result = gsplat::rasterize_to_indices_3dgs(
                 range_start,
                 range_end,
@@ -79,7 +80,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
                 tile_size,
                 tile_offsets,
                 flatten_ids,
-                return_weights
+                return_weights,
+                pair_valid_mask
             );
             if (return_weights) {
                 return py::make_tuple(
@@ -101,7 +103,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("tile_size"),
         py::arg("tile_offsets"),
         py::arg("flatten_ids"),
-        py::arg("return_weights") = false
+        py::arg("return_weights") = false,
+        py::arg("pair_valid_mask") = py::none()
     );
     m.def(
         "rasterize_and_backproject_3dgs",
@@ -160,6 +163,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("packed_global_gaussian_ids"),
         py::arg("feat2d"),
         py::arg("num_gaussians"),
+        py::arg("pair_valid_mask") = py::none(),
         py::arg("weight_threshold") = 0.0f,
         py::arg("return_support") = true
     );
@@ -181,6 +185,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("feat_h"),
         py::arg("feat_w"),
         py::arg("channels"),
+        py::arg("pair_valid_mask") = py::none(),
         py::arg("weight_threshold") = 0.0f
     );
     m.def(
@@ -201,50 +206,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("feat_h"),
         py::arg("feat_w"),
         py::arg("channels"),
+        py::arg("pair_valid_mask") = py::none(),
         py::arg("weight_threshold") = 0.0f
     );
-    m.def(
-        "rasterize_and_backproject_3dgs_multi_camera_gated",
-        &gsplat::rasterize_and_backproject_3dgs_multi_camera_gated,
-        py::arg("range_start"),
-        py::arg("range_end"),
-        py::arg("means2d"),
-        py::arg("conics"),
-        py::arg("opacities"),
-        py::arg("image_width"),
-        py::arg("image_height"),
-        py::arg("tile_size"),
-        py::arg("tile_offsets"),
-        py::arg("flatten_ids"),
-        py::arg("packed_global_gaussian_ids"),
-        py::arg("feat2d"),
-        py::arg("gate_image"),
-        py::arg("num_gaussians"),
-        py::arg("weight_threshold") = 0.0f,
-        py::arg("return_support") = true
-    );
-    m.def(
-        "backproject_feature_grad_3dgs_multi_camera_gated_sharded",
-        &gsplat::backproject_feature_grad_3dgs_multi_camera_gated_sharded,
-        py::arg("range_start"),
-        py::arg("range_end"),
-        py::arg("means2d"),
-        py::arg("conics"),
-        py::arg("opacities"),
-        py::arg("image_width"),
-        py::arg("image_height"),
-        py::arg("tile_size"),
-        py::arg("tile_offsets"),
-        py::arg("flatten_ids"),
-        py::arg("packed_global_gaussian_ids"),
-        py::arg("gate_image"),
-        py::arg("grad_feat_sum"),
-        py::arg("feat_h"),
-        py::arg("feat_w"),
-        py::arg("channels"),
-        py::arg("weight_threshold") = 0.0f
-    );
-
     m.def("projection_2dgs_fused_fwd", &gsplat::projection_2dgs_fused_fwd);
     m.def("projection_2dgs_fused_bwd", &gsplat::projection_2dgs_fused_bwd);
     m.def("projection_2dgs_packed_fwd", &gsplat::projection_2dgs_packed_fwd);

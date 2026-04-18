@@ -32,6 +32,7 @@ __global__ void backproject_feature_grad_3dgs_camera_shard_kernel(
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels_runtime,
+    const bool *__restrict__ pair_valid_mask, // [image_height, image_width], 1=valid
     const float weight_threshold,
     float *__restrict__ grad_feat2d // [Hf, Wf, C]
 ) {
@@ -44,6 +45,10 @@ __global__ void backproject_feature_grad_3dgs_camera_shard_kernel(
 
     const bool inside = (i < image_height && j < image_width);
     bool done = !inside;
+    if (pair_valid_mask != nullptr && !done) {
+        const uint32_t pix_id = i * image_width + j;
+        done = !pair_valid_mask[pix_id];
+    }
     if (flatten_end <= flatten_base) {
         return;
     }
@@ -177,6 +182,7 @@ void launch_backproject_feature_grad_3dgs_camera_shard_kernel(
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels,
+    const at::optional<at::Tensor> pair_valid_mask_cam,
     const float weight_threshold,
     at::Tensor grad_feat2d_cam
 ) {
@@ -221,6 +227,7 @@ void launch_backproject_feature_grad_3dgs_camera_shard_kernel(
             feat_h,                                                                             \
             feat_w,                                                                             \
             channels,                                                                           \
+            pair_valid_mask_cam.has_value() ? pair_valid_mask_cam.value().data_ptr<bool>() : nullptr, \
             weight_threshold,                                                                   \
             grad_feat2d_cam.data_ptr<float>()                                                   \
         )

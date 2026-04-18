@@ -29,6 +29,7 @@ __global__ void rasterize_to_indices_3dgs_kernel(
     const int32_t *__restrict__ flatten_ids,  // [n_isects]
     const scalar_t
         *__restrict__ transmittances,         // [..., image_height, image_width]
+    const bool *__restrict__ pair_valid_mask, // [..., image_height, image_width], 1=valid
     const int32_t *__restrict__ chunk_starts, // [..., image_height, image_width]
     int32_t *__restrict__ chunk_cnts,         // [..., image_height, image_width]
     int64_t *__restrict__ gaussian_ids,       // [n_elems]
@@ -48,6 +49,9 @@ __global__ void rasterize_to_indices_3dgs_kernel(
     // move pointers to the current camera
     tile_offsets += image_id * tile_height * tile_width;
     transmittances += image_id * image_height * image_width;
+    if (pair_valid_mask != nullptr) {
+        pair_valid_mask += image_id * image_height * image_width;
+    }
 
     float px = (float)j + 0.5f;
     float py = (float)i + 0.5f;
@@ -56,7 +60,11 @@ __global__ void rasterize_to_indices_3dgs_kernel(
     // return if out of bounds
     // keep not rasterizing threads around for reading data
     bool inside = (i < image_height && j < image_width);
-    bool done = !inside;
+    bool is_valid = inside;
+    if (is_valid && pair_valid_mask != nullptr) {
+        is_valid = pair_valid_mask[pix_id];
+    }
+    bool done = !is_valid;
 
     bool first_pass = chunk_starts == nullptr;
     int32_t base;
@@ -193,6 +201,7 @@ void launch_rasterize_to_indices_3dgs_kernel(
     // intersections
     const at::Tensor tile_offsets, // [..., tile_height, tile_width]
     const at::Tensor flatten_ids,  // [n_isects]
+    const at::optional<at::Tensor> pair_valid_mask, // [..., image_height, image_width], 1=valid
     // helper for double pass
     const at::optional<at::Tensor>
         chunk_starts, // [..., image_height, image_width]
@@ -249,6 +258,7 @@ void launch_rasterize_to_indices_3dgs_kernel(
             tile_offsets.data_ptr<int32_t>(),
             flatten_ids.data_ptr<int32_t>(),
             transmittances.data_ptr<float>(),
+            pair_valid_mask.has_value() ? pair_valid_mask.value().data_ptr<bool>() : nullptr,
             chunk_starts.has_value() ? chunk_starts.value().data_ptr<int32_t>()
                                      : nullptr,
             chunk_cnts.has_value() ? chunk_cnts.value().data_ptr<int32_t>()

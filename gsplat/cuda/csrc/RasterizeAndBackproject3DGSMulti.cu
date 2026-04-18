@@ -65,6 +65,7 @@ __global__ void rasterize_and_backproject_3dgs_multi_camera_kernel(
     const int32_t *__restrict__ flatten_ids,  // [n_isects]
     const int64_t *__restrict__ packed_global_gaussian_ids, // [N]
     const float *__restrict__ feat2d, // [V, Hf, Wf, C]
+    const bool *__restrict__ pair_valid_mask, // [V, image_height, image_width], 1=valid
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels,
@@ -94,6 +95,13 @@ __global__ void rasterize_and_backproject_3dgs_multi_camera_kernel(
     const float py = static_cast<float>(i) + 0.5f;
     const bool inside = (i < image_height && j < image_width);
     bool done = !inside;
+    if (pair_valid_mask != nullptr) {
+        pair_valid_mask += static_cast<uint64_t>(cam_id) * image_height * image_width;
+        if (!done) {
+            const uint32_t pix_id = i * image_width + j;
+            done = !pair_valid_mask[pix_id];
+        }
+    }
 
     const int32_t isect_range_start = tile_offsets[global_tile_id];
     const int32_t isect_range_end = (global_tile_id == n_images * image_tile_count - 1)
@@ -193,6 +201,7 @@ void launch_rasterize_and_backproject_3dgs_multi_camera_kernel(
     const at::Tensor flatten_ids,
     const at::Tensor packed_global_gaussian_ids,
     const at::Tensor feat2d,
+    const at::optional<at::Tensor> pair_valid_mask,
     const float weight_threshold,
     const bool return_support,
     at::Tensor feat_sum,
@@ -246,6 +255,7 @@ void launch_rasterize_and_backproject_3dgs_multi_camera_kernel(
             flatten_ids.data_ptr<int32_t>(),
             packed_global_gaussian_ids.data_ptr<int64_t>(),
             feat2d.data_ptr<float>(),
+            pair_valid_mask.has_value() ? pair_valid_mask.value().data_ptr<bool>() : nullptr,
             feat_h,
             feat_w,
             channels,

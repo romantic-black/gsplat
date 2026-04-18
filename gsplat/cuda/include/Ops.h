@@ -278,7 +278,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> rasterize_to_indices_3dgs(
     // intersections
     const at::Tensor tile_offsets, // [..., tile_height, tile_width]
     const at::Tensor flatten_ids,  // [n_isects]
-    const bool return_weights      // whether to return weights (T * alpha)
+    const bool return_weights,     // whether to return weights (T * alpha)
+    const at::optional<at::Tensor> pair_valid_mask // [..., image_height, image_width], 1=valid
 );
 
 // Rasterize 3D Gaussian and fused backproject a single-view 2D feature map.
@@ -347,6 +348,7 @@ rasterize_and_backproject_3dgs_multi_camera(
     const at::Tensor packed_global_gaussian_ids, // [N]
     const at::Tensor feat2d,                      // [V, Hf, Wf, C]
     const uint32_t num_gaussians,
+    const at::optional<at::Tensor> pair_valid_mask, // [V, image_height, image_width], 1/True=valid
     const float weight_threshold,
     const bool return_support
 );
@@ -368,6 +370,7 @@ at::Tensor backproject_feature_grad_3dgs_multi_camera(
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels,
+    const at::optional<at::Tensor> pair_valid_mask, // [V, image_height, image_width], 1/True=valid
     const float weight_threshold
 );
 
@@ -388,46 +391,7 @@ at::Tensor backproject_feature_grad_3dgs_multi_camera_sharded(
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels,
-    const float weight_threshold
-);
-
-std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor>
-rasterize_and_backproject_3dgs_multi_camera_gated(
-    const uint32_t range_start,
-    const uint32_t range_end,
-    const at::Tensor means2d,   // [N, 2]
-    const at::Tensor conics,    // [N, 3]
-    const at::Tensor opacities, // [N]
-    const uint32_t image_width,
-    const uint32_t image_height,
-    const uint32_t tile_size,
-    const at::Tensor tile_offsets, // [V, tile_height, tile_width]
-    const at::Tensor flatten_ids,  // [n_isects]
-    const at::Tensor packed_global_gaussian_ids, // [N]
-    const at::Tensor feat2d,                      // [V, Hf, Wf, C]
-    const at::Tensor gate_image,                 // [V, H, W]
-    const uint32_t num_gaussians,
-    const float weight_threshold,
-    const bool return_support
-);
-
-at::Tensor backproject_feature_grad_3dgs_multi_camera_gated_sharded(
-    const uint32_t range_start,
-    const uint32_t range_end,
-    const at::Tensor means2d,   // [N, 2]
-    const at::Tensor conics,    // [N, 3]
-    const at::Tensor opacities, // [N]
-    const uint32_t image_width,
-    const uint32_t image_height,
-    const uint32_t tile_size,
-    const at::Tensor tile_offsets,               // [V, tile_height, tile_width]
-    const at::Tensor flatten_ids,                // [n_isects]
-    const at::Tensor packed_global_gaussian_ids, // [N]
-    const at::Tensor gate_image,                // [V, H, W]
-    const at::Tensor grad_feat_sum,              // [num_gaussians, C]
-    const uint32_t feat_h,
-    const uint32_t feat_w,
-    const uint32_t channels,
+    const at::optional<at::Tensor> pair_valid_mask, // [V, image_height, image_width], 1/True=valid
     const float weight_threshold
 );
 

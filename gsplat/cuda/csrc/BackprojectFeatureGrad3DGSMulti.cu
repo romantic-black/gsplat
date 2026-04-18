@@ -39,6 +39,7 @@ __global__ void backproject_feature_grad_3dgs_multi_camera_kernel_baseline(
     const int32_t *__restrict__ tile_offsets,
     const int32_t *__restrict__ flatten_ids,
     const int64_t *__restrict__ packed_global_gaussian_ids,
+    const bool *__restrict__ pair_valid_mask, // [V, image_height, image_width], 1=valid
     const float *__restrict__ grad_feat_sum, // [num_gaussians, C]
     const uint32_t feat_h,
     const uint32_t feat_w,
@@ -62,6 +63,13 @@ __global__ void backproject_feature_grad_3dgs_multi_camera_kernel_baseline(
     const uint32_t j = tile_j * tile_size + block.thread_index().x;
     const bool inside = (i < image_height && j < image_width);
     bool done = !inside;
+    if (pair_valid_mask != nullptr) {
+        pair_valid_mask += static_cast<uint64_t>(cam_id) * image_height * image_width;
+        if (!done) {
+            const uint32_t pix_id = i * image_width + j;
+            done = !pair_valid_mask[pix_id];
+        }
+    }
 
     const int32_t isect_range_start = tile_offsets[global_tile_id];
     const int32_t isect_range_end = (global_tile_id == n_images * image_tile_count - 1)
@@ -171,6 +179,7 @@ __global__ void backproject_feature_grad_3dgs_multi_camera_kernel_shared_patch(
     const int32_t *__restrict__ tile_offsets,
     const int32_t *__restrict__ flatten_ids,
     const int64_t *__restrict__ packed_global_gaussian_ids,
+    const bool *__restrict__ pair_valid_mask, // [V, image_height, image_width], 1=valid
     const float *__restrict__ grad_feat_sum,
     const uint32_t feat_h,
     const uint32_t feat_w,
@@ -195,6 +204,13 @@ __global__ void backproject_feature_grad_3dgs_multi_camera_kernel_shared_patch(
     const uint32_t j = tile_j * tile_size + block.thread_index().x;
     const bool inside = (i < image_height && j < image_width);
     bool done = !inside;
+    if (pair_valid_mask != nullptr) {
+        pair_valid_mask += static_cast<uint64_t>(cam_id) * image_height * image_width;
+        if (!done) {
+            const uint32_t pix_id = i * image_width + j;
+            done = !pair_valid_mask[pix_id];
+        }
+    }
 
     const int32_t isect_range_start = tile_offsets[global_tile_id];
     const int32_t isect_range_end = (global_tile_id == n_images * image_tile_count - 1)
@@ -346,6 +362,7 @@ void launch_backproject_feature_grad_3dgs_multi_camera_kernel(
     const uint32_t feat_h,
     const uint32_t feat_w,
     const uint32_t channels,
+    const at::optional<at::Tensor> pair_valid_mask,
     const float weight_threshold,
     at::Tensor grad_feat2d
 ) {
@@ -412,6 +429,7 @@ void launch_backproject_feature_grad_3dgs_multi_camera_kernel(
                 tile_offsets.data_ptr<int32_t>(),
                 flatten_ids.data_ptr<int32_t>(),
                 packed_global_gaussian_ids.data_ptr<int64_t>(),
+                pair_valid_mask.has_value() ? pair_valid_mask.value().data_ptr<bool>() : nullptr,
                 grad_feat_sum.data_ptr<float>(),
                 feat_h,
                 feat_w,
@@ -449,6 +467,7 @@ void launch_backproject_feature_grad_3dgs_multi_camera_kernel(
             tile_offsets.data_ptr<int32_t>(),
             flatten_ids.data_ptr<int32_t>(),
             packed_global_gaussian_ids.data_ptr<int64_t>(),
+            pair_valid_mask.has_value() ? pair_valid_mask.value().data_ptr<bool>() : nullptr,
             grad_feat_sum.data_ptr<float>(),
             feat_h,
             feat_w,

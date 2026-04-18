@@ -864,6 +864,7 @@ def rasterize_to_indices_in_range(
     isect_offsets: Tensor,  # [..., tile_height, tile_width]
     flatten_ids: Tensor,  # [n_isects]
     return_weights: bool = False,  # whether to return weights (T * alpha)
+    pair_valid_mask: Optional[Tensor] = None,  # [..., image_height, image_width], 1/True=valid
 ):
     """Rasterizes a batch of Gaussians to images but only returns the indices.
 
@@ -921,6 +922,16 @@ def rasterize_to_indices_in_range(
     assert (
         tile_width * tile_size >= image_width
     ), f"Assert Failed: {tile_width} * {tile_size} >= {image_width}"
+    if pair_valid_mask is not None:
+        if pair_valid_mask.shape != image_dims + (image_height, image_width):
+            raise ValueError(
+                "pair_valid_mask shape mismatch: "
+                f"expected {tuple(image_dims + (image_height, image_width))}, got {tuple(pair_valid_mask.shape)}."
+            )
+        if pair_valid_mask.device != means2d.device:
+            raise ValueError("pair_valid_mask must be on the same device as means2d.")
+        if pair_valid_mask.dtype != torch.bool:
+            pair_valid_mask = pair_valid_mask > 0.5
 
     result = _make_lazy_cuda_func("rasterize_to_indices_3dgs")(
         range_start,
@@ -935,6 +946,7 @@ def rasterize_to_indices_in_range(
         isect_offsets.contiguous(),
         flatten_ids.contiguous(),
         return_weights,
+        pair_valid_mask.contiguous() if pair_valid_mask is not None else None,
     )
     if return_weights:
         out_gauss_ids, out_indices, out_weights = result
@@ -1108,6 +1120,7 @@ def rasterize_and_backproject_multi_camera_in_range(
     packed_global_gaussian_ids: Tensor,  # [N]
     feat2d: Tensor,  # [V, Hf, Wf, C]
     num_gaussians: int,
+    pair_valid_mask: Optional[Tensor] = None,  # [V, image_height, image_width], 1/True=valid
     weight_threshold: float = 0.0,
     return_support: bool = True,
 ):
@@ -1144,6 +1157,17 @@ def rasterize_and_backproject_multi_camera_in_range(
         raise ValueError(
             f"feat2d.shape[0] ({feat2d.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
         )
+    if pair_valid_mask is not None:
+        expected_shape = (isect_offsets.shape[0], image_height, image_width)
+        if tuple(pair_valid_mask.shape) != tuple(expected_shape):
+            raise ValueError(
+                "pair_valid_mask shape mismatch: "
+                f"expected {tuple(expected_shape)}, got {tuple(pair_valid_mask.shape)}."
+            )
+        if pair_valid_mask.device != means2d.device:
+            raise ValueError("pair_valid_mask must be on the same device as means2d.")
+        if pair_valid_mask.dtype != torch.bool:
+            pair_valid_mask = pair_valid_mask > 0.5
     if weight_threshold < 0.0:
         raise ValueError("weight_threshold must be >= 0")
     return _make_lazy_cuda_func("rasterize_and_backproject_3dgs_multi_camera")(
@@ -1160,6 +1184,7 @@ def rasterize_and_backproject_multi_camera_in_range(
         packed_global_gaussian_ids.contiguous(),
         feat2d.contiguous(),
         int(num_gaussians),
+        pair_valid_mask.contiguous() if pair_valid_mask is not None else None,
         float(weight_threshold),
         bool(return_support),
     )
@@ -1182,6 +1207,7 @@ def backproject_feature_grad_multi_camera_in_range(
     feat_h: int,
     feat_w: int,
     channels: int,
+    pair_valid_mask: Optional[Tensor] = None,  # [V, image_height, image_width], 1/True=valid
     weight_threshold: float = 0.0,
 ):
     if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
@@ -1200,6 +1226,17 @@ def backproject_feature_grad_multi_camera_in_range(
         raise ValueError(
             f"grad_feat_sum.shape[1] ({grad_feat_sum.shape[1]}) must equal channels ({channels})"
         )
+    if pair_valid_mask is not None:
+        expected_shape = (isect_offsets.shape[0], image_height, image_width)
+        if tuple(pair_valid_mask.shape) != tuple(expected_shape):
+            raise ValueError(
+                "pair_valid_mask shape mismatch: "
+                f"expected {tuple(expected_shape)}, got {tuple(pair_valid_mask.shape)}."
+            )
+        if pair_valid_mask.device != means2d.device:
+            raise ValueError("pair_valid_mask must be on the same device as means2d.")
+        if pair_valid_mask.dtype != torch.bool:
+            pair_valid_mask = pair_valid_mask > 0.5
     if weight_threshold < 0.0:
         raise ValueError("weight_threshold must be >= 0")
     return _make_lazy_cuda_func("backproject_feature_grad_3dgs_multi_camera_sharded")(
@@ -1218,6 +1255,7 @@ def backproject_feature_grad_multi_camera_in_range(
         int(feat_h),
         int(feat_w),
         int(channels),
+        pair_valid_mask.contiguous() if pair_valid_mask is not None else None,
         float(weight_threshold),
     )
 
@@ -1239,6 +1277,7 @@ def backproject_feature_grad_multi_camera_sharded_in_range(
     feat_h: int,
     feat_w: int,
     channels: int,
+    pair_valid_mask: Optional[Tensor] = None,  # [V, image_height, image_width], 1/True=valid
     weight_threshold: float = 0.0,
 ):
     if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
@@ -1257,6 +1296,17 @@ def backproject_feature_grad_multi_camera_sharded_in_range(
         raise ValueError(
             f"grad_feat_sum.shape[1] ({grad_feat_sum.shape[1]}) must equal channels ({channels})"
         )
+    if pair_valid_mask is not None:
+        expected_shape = (isect_offsets.shape[0], image_height, image_width)
+        if tuple(pair_valid_mask.shape) != tuple(expected_shape):
+            raise ValueError(
+                "pair_valid_mask shape mismatch: "
+                f"expected {tuple(expected_shape)}, got {tuple(pair_valid_mask.shape)}."
+            )
+        if pair_valid_mask.device != means2d.device:
+            raise ValueError("pair_valid_mask must be on the same device as means2d.")
+        if pair_valid_mask.dtype != torch.bool:
+            pair_valid_mask = pair_valid_mask > 0.5
     if weight_threshold < 0.0:
         raise ValueError("weight_threshold must be >= 0")
     return _make_lazy_cuda_func("backproject_feature_grad_3dgs_multi_camera_sharded")(
@@ -1275,156 +1325,7 @@ def backproject_feature_grad_multi_camera_sharded_in_range(
         int(feat_h),
         int(feat_w),
         int(channels),
-        float(weight_threshold),
-    )
-
-
-@torch.no_grad()
-def rasterize_and_backproject_multi_camera_gated_in_range(
-    range_start: int,
-    range_end: int,
-    means2d: Tensor,
-    conics: Tensor,
-    opacities: Tensor,
-    image_width: int,
-    image_height: int,
-    tile_size: int,
-    isect_offsets: Tensor,
-    flatten_ids: Tensor,
-    packed_global_gaussian_ids: Tensor,
-    feat2d: Tensor,
-    gate_image: Tensor,
-    num_gaussians: int,
-    weight_threshold: float = 0.0,
-    return_support: bool = True,
-):
-    if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
-        raise ValueError("means2d/conics/opacities must be float32")
-    if feat2d.dtype != torch.float32:
-        raise ValueError(f"feat2d must be float32, got {feat2d.dtype}")
-    if gate_image.dtype != torch.float32:
-        raise ValueError(f"gate_image must be float32, got {gate_image.dtype}")
-    if isect_offsets.dtype != torch.int32 or flatten_ids.dtype != torch.int32:
-        raise ValueError("isect_offsets/flatten_ids must be int32")
-    if packed_global_gaussian_ids.dtype != torch.int64:
-        raise ValueError("packed_global_gaussian_ids must be int64")
-    if means2d.device != conics.device or means2d.device != opacities.device:
-        raise ValueError("means2d/conics/opacities must be on the same device")
-    if means2d.device != isect_offsets.device or means2d.device != flatten_ids.device:
-        raise ValueError("isect_offsets/flatten_ids must be on the same device as means2d")
-    if means2d.device != packed_global_gaussian_ids.device or means2d.device != feat2d.device:
-        raise ValueError("packed_global_gaussian_ids/feat2d must be on the same device as means2d")
-    if means2d.device != gate_image.device:
-        raise ValueError("gate_image must be on the same device as means2d")
-    if isect_offsets.dim() != 3:
-        raise ValueError(f"isect_offsets must be rank-3 [V, tile_h, tile_w], got {isect_offsets.shape}")
-    if feat2d.dim() != 4:
-        raise ValueError(f"feat2d must be rank-4 [V, Hf, Wf, C], got {feat2d.shape}")
-    if gate_image.dim() != 3:
-        raise ValueError(f"gate_image must be rank-3 [V, H, W], got {gate_image.shape}")
-    if feat2d.shape[0] != isect_offsets.shape[0]:
-        raise ValueError(
-            f"feat2d.shape[0] ({feat2d.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
-        )
-    if gate_image.shape[0] != isect_offsets.shape[0]:
-        raise ValueError(
-            f"gate_image.shape[0] ({gate_image.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
-        )
-    if int(gate_image.shape[1]) != int(image_height) or int(gate_image.shape[2]) != int(image_width):
-        raise ValueError(
-            f"gate_image shape must be [V, {image_height}, {image_width}], got {tuple(gate_image.shape)}"
-        )
-    if weight_threshold < 0.0:
-        raise ValueError("weight_threshold must be >= 0")
-    return _make_lazy_cuda_func("rasterize_and_backproject_3dgs_multi_camera_gated")(
-        range_start,
-        range_end,
-        means2d.contiguous(),
-        conics.contiguous(),
-        opacities.contiguous(),
-        image_width,
-        image_height,
-        tile_size,
-        isect_offsets.contiguous(),
-        flatten_ids.contiguous(),
-        packed_global_gaussian_ids.contiguous(),
-        feat2d.contiguous(),
-        gate_image.contiguous(),
-        int(num_gaussians),
-        float(weight_threshold),
-        bool(return_support),
-    )
-
-
-@torch.no_grad()
-def backproject_feature_grad_multi_camera_gated_sharded_in_range(
-    range_start: int,
-    range_end: int,
-    means2d: Tensor,
-    conics: Tensor,
-    opacities: Tensor,
-    image_width: int,
-    image_height: int,
-    tile_size: int,
-    isect_offsets: Tensor,
-    flatten_ids: Tensor,
-    packed_global_gaussian_ids: Tensor,
-    gate_image: Tensor,
-    grad_feat_sum: Tensor,
-    feat_h: int,
-    feat_w: int,
-    channels: int,
-    weight_threshold: float = 0.0,
-):
-    if means2d.dtype != torch.float32 or conics.dtype != torch.float32 or opacities.dtype != torch.float32:
-        raise ValueError("means2d/conics/opacities must be float32")
-    if gate_image.dtype != torch.float32:
-        raise ValueError(f"gate_image must be float32, got {gate_image.dtype}")
-    if grad_feat_sum.dtype != torch.float32:
-        raise ValueError("grad_feat_sum must be float32")
-    if isect_offsets.dtype != torch.int32 or flatten_ids.dtype != torch.int32:
-        raise ValueError("isect_offsets/flatten_ids must be int32")
-    if packed_global_gaussian_ids.dtype != torch.int64:
-        raise ValueError("packed_global_gaussian_ids must be int64")
-    if isect_offsets.dim() != 3:
-        raise ValueError(f"isect_offsets must be rank-3 [V, tile_h, tile_w], got {isect_offsets.shape}")
-    if gate_image.dim() != 3:
-        raise ValueError(f"gate_image must be rank-3 [V, H, W], got {gate_image.shape}")
-    if int(gate_image.shape[0]) != int(isect_offsets.shape[0]):
-        raise ValueError(
-            f"gate_image.shape[0] ({gate_image.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
-        )
-    if int(gate_image.shape[1]) != int(image_height) or int(gate_image.shape[2]) != int(image_width):
-        raise ValueError(
-            f"gate_image shape must be [V, {image_height}, {image_width}], got {tuple(gate_image.shape)}"
-        )
-    if grad_feat_sum.dim() != 2:
-        raise ValueError(f"grad_feat_sum must be rank-2 [num_gaussians, C], got {grad_feat_sum.shape}")
-    if int(grad_feat_sum.shape[1]) != int(channels):
-        raise ValueError(
-            f"grad_feat_sum.shape[1] ({grad_feat_sum.shape[1]}) must equal channels ({channels})"
-        )
-    if means2d.device != gate_image.device:
-        raise ValueError("gate_image must be on the same device as means2d")
-    if weight_threshold < 0.0:
-        raise ValueError("weight_threshold must be >= 0")
-    return _make_lazy_cuda_func("backproject_feature_grad_3dgs_multi_camera_gated_sharded")(
-        range_start,
-        range_end,
-        means2d.contiguous(),
-        conics.contiguous(),
-        opacities.contiguous(),
-        image_width,
-        image_height,
-        tile_size,
-        isect_offsets.contiguous(),
-        flatten_ids.contiguous(),
-        packed_global_gaussian_ids.contiguous(),
-        gate_image.contiguous(),
-        grad_feat_sum.contiguous(),
-        int(feat_h),
-        int(feat_w),
-        int(channels),
+        pair_valid_mask.contiguous() if pair_valid_mask is not None else None,
         float(weight_threshold),
     )
 
