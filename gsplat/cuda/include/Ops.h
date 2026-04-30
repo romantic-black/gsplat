@@ -353,6 +353,33 @@ rasterize_and_backproject_3dgs_multi_camera(
     const bool return_support
 );
 
+// Rasterize 3D Gaussian and fused backproject multi-camera 2D feature maps
+// with current observation code output.
+std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor>
+rasterize_and_backproject_3dgs_multi_camera_obs(
+    const uint32_t range_start,
+    const uint32_t range_end, // iteration steps
+    // Gaussian parameters
+    const at::Tensor means2d,   // [N, 2]
+    const at::Tensor conics,    // [N, 3]
+    const at::Tensor opacities, // [N]
+    // image size
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    // intersections
+    const at::Tensor tile_offsets, // [V, tile_height, tile_width]
+    const at::Tensor flatten_ids,  // [n_isects]
+    // remap and feature map
+    const at::Tensor packed_global_gaussian_ids, // [N]
+    const at::Tensor feat2d,                      // [V, Hf, Wf, C]
+    const uint32_t num_gaussians,
+    const at::optional<at::Tensor> pair_valid_mask, // [V, image_height, image_width], 1/True=valid
+    const float weight_threshold,
+    const bool return_support,
+    const float obs_eps
+);
+
 // Backward helper for multi-camera fused backprojection: grad wrt feat2d only.
 at::Tensor backproject_feature_grad_3dgs_multi_camera(
     const uint32_t range_start,

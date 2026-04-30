@@ -74,6 +74,8 @@ __global__ void rasterize_and_backproject_3dgs_multi_camera_kernel(
     float *__restrict__ feat_sum,           // [num_gaussians, C]
     float *__restrict__ weight_sum_feature, // [num_gaussians]
     float *__restrict__ weight_sum_support, // [num_gaussians]
+    float *__restrict__ weight_sum_view_feature, // [V, num_gaussians] or nullptr
+    const uint32_t num_gaussians,
     int64_t *__restrict__ pair_count_total, // [1]
     int64_t *__restrict__ pair_count_threshold // [1]
 ) {
@@ -170,6 +172,14 @@ __global__ void rasterize_and_backproject_3dgs_multi_camera_kernel(
             }
             if (g_global >= 0 && vis >= weight_threshold) {
                 atomicAdd(&weight_sum_feature[g_global], vis);
+                if (weight_sum_view_feature != nullptr && num_gaussians > 0) {
+                    atomicAdd(
+                        &weight_sum_view_feature[
+                            static_cast<uint64_t>(cam_id) * num_gaussians + static_cast<uint64_t>(g_global)
+                        ],
+                        vis
+                    );
+                }
                 for (uint32_t c = 0; c < channels; ++c) {
                     const float fv =
                         bilinear_sample_hwc_multi(feat2d, feat_h, feat_w, channels, cam_id, u, v, c);
@@ -264,9 +274,138 @@ void launch_rasterize_and_backproject_3dgs_multi_camera_kernel(
             feat_sum.data_ptr<float>(),
             weight_sum_feature.data_ptr<float>(),
             weight_sum_support.data_ptr<float>(),
+            nullptr,
+            0,
             pair_count_total.data_ptr<int64_t>(),
             pair_count_threshold.data_ptr<int64_t>()
         );
+}
+
+__global__ void compute_current_obs_code_kernel(
+    const float *__restrict__ weight_sum_view_feature, // [V, N]
+    const uint32_t n_images,
+    const uint32_t num_gaussians,
+    const float obs_eps,
+    float *__restrict__ obs_code // [N, 2]
+) {
+    const uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_gaussians) {
+        return;
+    }
+    float rho = 0.0f;
+    float max_rho = 0.0f;
+    for (uint32_t v = 0; v < n_images; ++v) {
+        const float r = weight_sum_view_feature[static_cast<uint64_t>(v) * num_gaussians + i];
+        rho += r;
+        max_rho = fmaxf(max_rho, r);
+    }
+    const float rho_code = log1pf(fmaxf(rho, 0.0f));
+    float overlap = 0.0f;
+    if (rho > 0.0f) {
+        overlap = (rho - max_rho) / (rho + obs_eps);
+        overlap = fminf(fmaxf(overlap, 0.0f), 1.0f);
+    }
+    obs_code[static_cast<uint64_t>(i) * 2 + 0] = rho_code;
+    obs_code[static_cast<uint64_t>(i) * 2 + 1] = overlap;
+}
+
+void launch_rasterize_and_backproject_3dgs_multi_camera_obs_kernel(
+    const uint32_t range_start,
+    const uint32_t range_end,
+    const at::Tensor means2d,
+    const at::Tensor conics,
+    const at::Tensor opacities,
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const uint32_t tile_size,
+    const at::Tensor tile_offsets,
+    const at::Tensor flatten_ids,
+    const at::Tensor packed_global_gaussian_ids,
+    const at::Tensor feat2d,
+    const at::optional<at::Tensor> pair_valid_mask,
+    const float weight_threshold,
+    const bool return_support,
+    const float obs_eps,
+    at::Tensor feat_sum,
+    at::Tensor weight_sum_feature,
+    at::Tensor weight_sum_support,
+    at::Tensor weight_sum_view_feature,
+    at::Tensor obs_code,
+    at::Tensor pair_count_total,
+    at::Tensor pair_count_threshold
+) {
+    const uint32_t N = means2d.size(0);
+    const uint32_t n_images = tile_offsets.size(0);
+    const uint32_t tile_height = tile_offsets.size(1);
+    const uint32_t tile_width = tile_offsets.size(2);
+    const uint32_t n_isects = flatten_ids.size(0);
+    const uint32_t feat_h = feat2d.size(1);
+    const uint32_t feat_w = feat2d.size(2);
+    const uint32_t channels = feat2d.size(3);
+    const uint32_t num_gaussians = static_cast<uint32_t>(weight_sum_feature.size(0));
+
+    dim3 threads = {tile_size, tile_size, 1};
+    dim3 grid = {tile_height, tile_width, n_images};
+    const int64_t shmem_size =
+        tile_size * tile_size * (sizeof(int32_t) + sizeof(vec3) + sizeof(vec3));
+
+    if (cudaFuncSetAttribute(
+            rasterize_and_backproject_3dgs_multi_camera_kernel,
+            cudaFuncAttributeMaxDynamicSharedMemorySize,
+            shmem_size
+        ) != cudaSuccess) {
+        AT_ERROR(
+            "Failed to set maximum shared memory size (requested ",
+            shmem_size,
+            " bytes), try lowering tile_size."
+        );
+    }
+
+    rasterize_and_backproject_3dgs_multi_camera_kernel
+        <<<grid, threads, shmem_size, at::cuda::getCurrentCUDAStream()>>>(
+            range_start,
+            range_end,
+            N,
+            n_isects,
+            reinterpret_cast<vec2 *>(means2d.data_ptr<float>()),
+            reinterpret_cast<vec3 *>(conics.data_ptr<float>()),
+            opacities.data_ptr<float>(),
+            image_width,
+            image_height,
+            tile_size,
+            tile_width,
+            tile_height,
+            n_images,
+            tile_offsets.data_ptr<int32_t>(),
+            flatten_ids.data_ptr<int32_t>(),
+            packed_global_gaussian_ids.data_ptr<int64_t>(),
+            feat2d.data_ptr<float>(),
+            pair_valid_mask.has_value() ? pair_valid_mask.value().data_ptr<bool>() : nullptr,
+            feat_h,
+            feat_w,
+            channels,
+            weight_threshold,
+            return_support,
+            feat_sum.data_ptr<float>(),
+            weight_sum_feature.data_ptr<float>(),
+            weight_sum_support.data_ptr<float>(),
+            weight_sum_view_feature.data_ptr<float>(),
+            num_gaussians,
+            pair_count_total.data_ptr<int64_t>(),
+            pair_count_threshold.data_ptr<int64_t>()
+        );
+
+    const int threads_obs = 256;
+    const int blocks_obs = (static_cast<int>(num_gaussians) + threads_obs - 1) / threads_obs;
+    if (blocks_obs > 0) {
+        compute_current_obs_code_kernel<<<blocks_obs, threads_obs, 0, at::cuda::getCurrentCUDAStream()>>>(
+            weight_sum_view_feature.data_ptr<float>(),
+            n_images,
+            num_gaussians,
+            obs_eps,
+            obs_code.data_ptr<float>()
+        );
+    }
 }
 
 __global__ void rasterize_and_backproject_3dgs_multi_camera_gated_kernel(

@@ -1191,6 +1191,95 @@ def rasterize_and_backproject_multi_camera_in_range(
 
 
 @torch.no_grad()
+def rasterize_and_backproject_multi_camera_obs_in_range(
+    range_start: int,
+    range_end: int,
+    means2d: Tensor,  # [N, 2]
+    conics: Tensor,  # [N, 3]
+    opacities: Tensor,  # [N]
+    image_width: int,
+    image_height: int,
+    tile_size: int,
+    isect_offsets: Tensor,  # [V, tile_height, tile_width]
+    flatten_ids: Tensor,  # [n_isects]
+    packed_global_gaussian_ids: Tensor,  # [N]
+    feat2d: Tensor,  # [V, Hf, Wf, C]
+    num_gaussians: int,
+    pair_valid_mask: Optional[Tensor] = None,  # [V, image_height, image_width], 1/True=valid
+    weight_threshold: float = 0.0,
+    return_support: bool = True,
+    obs_eps: float = 1.0e-6,
+):
+    if means2d.dtype != torch.float32:
+        raise ValueError(f"means2d must be float32, got {means2d.dtype}")
+    if conics.dtype != torch.float32:
+        raise ValueError(f"conics must be float32, got {conics.dtype}")
+    if opacities.dtype != torch.float32:
+        raise ValueError(f"opacities must be float32, got {opacities.dtype}")
+    if feat2d.dtype != torch.float32:
+        raise ValueError(f"feat2d must be float32, got {feat2d.dtype}")
+    if isect_offsets.dtype != torch.int32:
+        raise ValueError(f"isect_offsets must be int32, got {isect_offsets.dtype}")
+    if flatten_ids.dtype != torch.int32:
+        raise ValueError(f"flatten_ids must be int32, got {flatten_ids.dtype}")
+    if packed_global_gaussian_ids.dtype != torch.int64:
+        raise ValueError(
+            "packed_global_gaussian_ids must be int64, "
+            f"got {packed_global_gaussian_ids.dtype}"
+        )
+    if means2d.device != conics.device or means2d.device != opacities.device:
+        raise ValueError("means2d/conics/opacities must be on the same device")
+    if means2d.device != isect_offsets.device or means2d.device != flatten_ids.device:
+        raise ValueError("isect_offsets/flatten_ids must be on the same device as means2d")
+    if means2d.device != packed_global_gaussian_ids.device:
+        raise ValueError("packed_global_gaussian_ids must be on the same device as means2d")
+    if means2d.device != feat2d.device:
+        raise ValueError("feat2d must be on the same device as means2d")
+    if isect_offsets.dim() != 3:
+        raise ValueError(f"isect_offsets must be rank-3 [V, tile_h, tile_w], got {isect_offsets.shape}")
+    if feat2d.dim() != 4:
+        raise ValueError(f"feat2d must be rank-4 [V, Hf, Wf, C], got {feat2d.shape}")
+    if feat2d.shape[0] != isect_offsets.shape[0]:
+        raise ValueError(
+            f"feat2d.shape[0] ({feat2d.shape[0]}) must equal isect_offsets.shape[0] ({isect_offsets.shape[0]})"
+        )
+    if pair_valid_mask is not None:
+        expected_shape = (isect_offsets.shape[0], image_height, image_width)
+        if tuple(pair_valid_mask.shape) != tuple(expected_shape):
+            raise ValueError(
+                "pair_valid_mask shape mismatch: "
+                f"expected {tuple(expected_shape)}, got {tuple(pair_valid_mask.shape)}."
+            )
+        if pair_valid_mask.device != means2d.device:
+            raise ValueError("pair_valid_mask must be on the same device as means2d.")
+        if pair_valid_mask.dtype != torch.bool:
+            pair_valid_mask = pair_valid_mask > 0.5
+    if weight_threshold < 0.0:
+        raise ValueError("weight_threshold must be >= 0")
+    if obs_eps <= 0.0:
+        raise ValueError("obs_eps must be > 0")
+    return _make_lazy_cuda_func("rasterize_and_backproject_3dgs_multi_camera_obs")(
+        range_start,
+        range_end,
+        means2d.contiguous(),
+        conics.contiguous(),
+        opacities.contiguous(),
+        image_width,
+        image_height,
+        tile_size,
+        isect_offsets.contiguous(),
+        flatten_ids.contiguous(),
+        packed_global_gaussian_ids.contiguous(),
+        feat2d.contiguous(),
+        int(num_gaussians),
+        pair_valid_mask.contiguous() if pair_valid_mask is not None else None,
+        float(weight_threshold),
+        bool(return_support),
+        float(obs_eps),
+    )
+
+
+@torch.no_grad()
 def backproject_feature_grad_multi_camera_in_range(
     range_start: int,
     range_end: int,

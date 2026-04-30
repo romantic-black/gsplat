@@ -168,6 +168,27 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         py::arg("return_support") = true
     );
     m.def(
+        "rasterize_and_backproject_3dgs_multi_camera_obs",
+        &gsplat::rasterize_and_backproject_3dgs_multi_camera_obs,
+        py::arg("range_start"),
+        py::arg("range_end"),
+        py::arg("means2d"),
+        py::arg("conics"),
+        py::arg("opacities"),
+        py::arg("image_width"),
+        py::arg("image_height"),
+        py::arg("tile_size"),
+        py::arg("tile_offsets"),
+        py::arg("flatten_ids"),
+        py::arg("packed_global_gaussian_ids"),
+        py::arg("feat2d"),
+        py::arg("num_gaussians"),
+        py::arg("pair_valid_mask") = py::none(),
+        py::arg("weight_threshold") = 0.0f,
+        py::arg("return_support") = true,
+        py::arg("obs_eps") = 1e-6f
+    );
+    m.def(
         "backproject_feature_grad_3dgs_multi_camera",
         &gsplat::backproject_feature_grad_3dgs_multi_camera,
         py::arg("range_start"),
